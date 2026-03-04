@@ -531,17 +531,38 @@ function updateTotalsDOM(outputId, isFS) {
 }
 
 function applyRedFilter() {
-    const fsRows = Array.from(document.querySelectorAll('#outputFS table tbody tr:not(.totals-row)'));
-    const boRows = Array.from(document.querySelectorAll('#outputBO table tbody tr:not(.totals-row)'));
+    const fsRows = document.querySelectorAll('#outputFS table tbody tr:not(.totals-row)');
+    const boRows = document.querySelectorAll('#outputBO table tbody tr:not(.totals-row)');
+    const maxLength = Math.max(fsRows.length, boRows.length);
     
-    const filter = (rows) => {
-        rows.forEach(row => {
-            const isRed = row.cells[0]?.style.backgroundColor.includes('var(--highlight-red-bg)');
-            row.style.display = (isRedFilterActive && !isRed) ? 'none' : '';
-        });
-    };
+    for (let i = 0; i < maxLength; i++) {
+        const fsRow = fsRows[i];
+        const boRow = boRows[i];
+        let hasRed = false;
+
+        // CHANGED: We now scan every cell in the row. If ANY cell has a red background or red text, we flag it.
+        const checkRowForRed = (row) => {
+            if (!row) return false;
+            for (let c = 0; c < row.cells.length; c++) {
+                const cell = row.cells[c];
+                const bg = cell.style.backgroundColor || '';
+                const color = cell.style.color || '';
+                if (bg.includes('var(--highlight-red-bg)') || color.includes('var(--highlight-red-text)')) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        if (checkRowForRed(fsRow) || checkRowForRed(boRow)) {
+            hasRed = true;
+        }
+
+        // By applying visibility to both at the same time, we ensure the paired rows stay aligned
+        if (fsRow) fsRow.style.display = (isRedFilterActive && !hasRed) ? 'none' : '';
+        if (boRow) boRow.style.display = (isRedFilterActive && !hasRed) ? 'none' : '';
+    }
     
-    filter(fsRows); filter(boRows);
     updateTotalsDOM('outputFS', true);
     updateTotalsDOM('outputBO', false);
 }
@@ -563,7 +584,6 @@ class CSVPanel {
     init() {
         const input = document.getElementById(this.fileInputId);
         if (input) {
-            // CHANGED: Refactored file reader to handle multiple files
             input.addEventListener('change', async (e) => {
                 const files = e.target.files;
                 if (!files || files.length === 0) return;
@@ -933,12 +953,11 @@ function updatePaymentIDHighlights() {
     const redBg = 'var(--highlight-red-bg)';
     const redText = 'var(--highlight-red-text)';
     
-    // Left (FS) indices -> 4: Net Sale, 5: Fees, 6: Gross amount
-    // Right (BO) indices -> 2: Amount, 3: Fees, 4: Paid
+    // CHANGED: Added highlightBg: true to Net Sale vs Paid so it applies the background color instead of text color.
     const map = [ 
-        { f: 4, b: 2 }, // Net Sale vs Amount
-        { f: 5, b: 3 }, // Fees vs Fees
-        { f: 6, b: 4 }  // Gross amount vs Paid
+        { f: 4, b: 4, isFee: false, highlightBg: true }, // Net Sale vs Paid (Background color)
+        { f: 5, b: 3, isFee: true, highlightBg: true },  // Fees vs Fees (Background color)
+        { f: 6, b: 2, isFee: false, highlightBg: false } // Gross amount vs Amount (Text color)
     ];
 
     for (let index = 0; index < maxLength; index++) {
@@ -959,18 +978,30 @@ function updatePaymentIDHighlights() {
             const fsCell = fsRow?.cells[pair.f]; const boCell = boRow?.cells[pair.b];
             if (!fsCell || !boCell) return;
             const fsText = fsCell.textContent.trim(); const boText = boCell.textContent.trim();
+            
+            fsCell.style.color = ''; fsCell.style.fontWeight = ''; fsCell.style.backgroundColor = '';
+            boCell.style.color = ''; boCell.style.fontWeight = ''; boCell.style.backgroundColor = '';
+
             if (fsText === '' && boText === '') {
-                fsCell.style.color = ''; fsCell.style.fontWeight = '';
-                boCell.style.color = ''; boCell.style.fontWeight = '';
                 return;
             }
-            const fsVal = parseMoney(fsText); const boVal = parseMoney(boText);
-            if (fsCell) { fsCell.style.color = ''; fsCell.style.fontWeight = ''; }
-            if (boCell) { boCell.style.color = ''; boCell.style.fontWeight = ''; }
+            
+            let fsVal = parseMoney(fsText); 
+            let boVal = parseMoney(boText);
+
+            if (pair.isFee) {
+                boVal = Math.abs(boVal);
+            }
             
             if (Math.abs(fsVal - boVal) > 0.009) {
-                if (fsVal < boVal && fsCell) { fsCell.style.color = redText; fsCell.style.fontWeight = 'bold'; } 
-                else if (boVal < fsVal && boCell) { boCell.style.color = redText; boCell.style.fontWeight = 'bold'; }
+                // CHANGED: Depending on the mapping, color the background or the text.
+                if (pair.highlightBg) {
+                    if (fsCell) fsCell.style.backgroundColor = redBg;
+                    if (boCell) boCell.style.backgroundColor = redBg;
+                } else {
+                    if (fsVal < boVal && fsCell) { fsCell.style.color = redText; fsCell.style.fontWeight = 'bold'; } 
+                    else if (boVal < fsVal && boCell) { boCell.style.color = redText; boCell.style.fontWeight = 'bold'; }
+                }
             }
         });
     }
